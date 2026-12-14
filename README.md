@@ -30,7 +30,7 @@ still see them.
 
 ```kotlin
 dependencies {
-    implementation("io.github.mgilbir:ktecma262:0.3.0")
+    implementation("io.github.mgilbir:ktecma262:0.4.0")
 }
 ```
 
@@ -199,13 +199,12 @@ root of this repository, so a Swift app on iOS or macOS can use the library
 through Swift Package Manager:
 
 ```swift
-.package(url: "https://github.com/mgilbir/ktecma262", exact: "<version>")
+.package(url: "https://github.com/mgilbir/ktecma262", exact: "0.4.0")
 ```
 
 and depend on the `KtEcma262` product. The XCFramework carries the iOS device,
-iOS simulator (Apple silicon) and macOS (Apple silicon) slices. Releases up to
-and including 0.3.0 have no XCFramework; it is attached from the first release
-after that.
+iOS simulator (Apple silicon) and macOS (Apple silicon) slices. 0.4.0 is the first
+release with an XCFramework; 0.3.0 and earlier have none.
 
 ```swift
 import KtEcma262

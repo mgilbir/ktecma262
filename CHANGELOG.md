@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
+
+Swift on iOS and macOS, and the rest of #10: an XCFramework with a
+`Package.swift` for Swift Package Manager, `@Throws` so errors reach Swift as
+errors rather than crashes, `RegExp.matchesEntirely` for validating a whole
+value the same way on every platform, and the differential corpus as JSON for
+other implementations. Released by the reworked workflow, which now creates the
+tag itself.
 
 ### Added
 

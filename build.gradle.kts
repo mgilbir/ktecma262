@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "io.github.mgilbir"
-version = "0.3.0"
+version = "0.4.0"
 
 /**
  * The framework and Swift module name, as in `import KtEcma262`.
