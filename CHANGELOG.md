@@ -39,6 +39,16 @@
   checks the XCFramework has every slice `Package.swift` promises, so a release
   without Apple slices - as 0.1.2 was - fails before it is made.
 
+- `conformance/regexp-exec.json` - the recorded differential corpus as
+  language-neutral JSON (#10): 43,668 pattern, flags and input cases with node's
+  exact `exec` result or SyntaxError, so another implementation can run the same
+  conformance cases and agree case for case. Exported from `DiffFixture.kt` by
+  `tools/difftest/export-json.mjs`, so it holds exactly what the engine is tested
+  against; `RegExpConformanceJsonTest` reads it back with an independent parser
+  and fails on any difference. `tools/difftest/run-json.mjs` runs it against
+  node and is the reference consumer. Cases with a lone surrogate, which some
+  string types cannot represent, are marked `"wellFormed": false`.
+
 ### Changed
 
 - The release workflow is now started by hand on `main` and creates the tag
