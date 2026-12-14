@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.plugin.mpp.apple.XCFramework
 
 plugins {
     kotlin("multiplatform") version "2.2.0"
@@ -8,6 +9,14 @@ plugins {
 
 group = "io.github.mgilbir"
 version = "0.3.0"
+
+/**
+ * The framework and Swift module name, as in `import KtEcma262`.
+ *
+ * Also named in Package.swift, the release workflow and the Swift smoke test;
+ * renaming it is a breaking change for every Swift consumer.
+ */
+val SWIFT_MODULE = "KtEcma262"
 
 /** Build-relative directory the Central Portal bundle is staged in. */
 val CENTRAL_BUNDLE_DIR = "central-bundle"
@@ -58,9 +67,24 @@ kotlin {
     // fewer variants. That is exactly how 0.1.2 shipped without native
     // variants at all; the release workflow now builds on macOS, which can
     // cross-compile the Linux target too, so one host produces the full set.
-    macosArm64()
-    iosArm64()
-    iosSimulatorArm64()
+    //
+    // The Apple targets also link a framework, bundled into one XCFramework
+    // for Swift Package Manager (see Package.swift). Its slices are the device,
+    // the simulator and macOS: macOS because the package declares it, so a
+    // plain `swift build` or `swift test` on a Mac has a slice to link, and
+    // because that is the slice the Swift smoke test in CI runs against.
+    //
+    // Static, so an app needs no embedding step and the framework cannot go
+    // missing at launch. `baseName` is the Swift module: `import KtEcma262`.
+    val xcframework = XCFramework(SWIFT_MODULE)
+    listOf(macosArm64(), iosArm64(), iosSimulatorArm64()).forEach { target ->
+        target.binaries.framework {
+            baseName = SWIFT_MODULE
+            isStatic = true
+            binaryOption("bundleId", "io.github.mgilbir.ecma262")
+            xcframework.add(this)
+        }
+    }
     linuxX64()
 
     sourceSets {

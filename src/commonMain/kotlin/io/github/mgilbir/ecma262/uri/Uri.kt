@@ -26,6 +26,7 @@ public class UriError(message: String) : IllegalArgumentException(message)
  * @throws UriError if the string contains an unpaired surrogate, which has no
  *   UTF-8 encoding.
  */
+@Throws(UriError::class)
 public fun String.encodeUriComponent(): String = encode(this, UNESCAPED)
 
 /**
@@ -40,6 +41,7 @@ public fun String.encodeUriComponent(): String = encode(this, UNESCAPED)
  *
  * @throws UriError if the string contains an unpaired surrogate.
  */
+@Throws(UriError::class)
 public fun String.encodeUri(): String = encode(this, UNESCAPED + RESERVED + "#")
 
 /**
@@ -48,6 +50,7 @@ public fun String.encodeUri(): String = encode(this, UNESCAPED + RESERVED + "#")
  * @throws UriError if an escape is malformed, or decodes to something that is
  *   not a well-formed UTF-8 sequence for a single code point.
  */
+@Throws(UriError::class)
 public fun String.decodeUriComponent(): String = decode(this, "")
 
 /**
@@ -63,6 +66,7 @@ public fun String.decodeUriComponent(): String = decode(this, "")
  * @throws UriError if an escape is malformed or decodes to an ill-formed
  *   sequence.
  */
+@Throws(UriError::class)
 public fun String.decodeUri(): String = decode(this, RESERVED + "#")
 
 /** `uriReserved` — the characters that structure a URI. */

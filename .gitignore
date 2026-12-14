@@ -7,3 +7,8 @@ kotlin-js-store/
 .kotlin/
 node_modules/
 .test262-cache/
+
+# Swift Package Manager
+.build/
+.swiftpm/
+swift/SmokeTest/Frameworks/

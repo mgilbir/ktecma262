@@ -41,7 +41,8 @@ dependencies {
 > [release page](https://github.com/mgilbir/ktecma262/releases).
 
 **Targets:** JVM, JS, `linuxX64`, `macosArm64`, `iosArm64` and
-`iosSimulatorArm64`. The engine is pure `commonMain` Kotlin with no `java.*`
+`iosSimulatorArm64`. From Swift, the Apple targets are also published as an
+XCFramework for Swift Package Manager — see [Swift](#swift). The engine is pure `commonMain` Kotlin with no `java.*`
 dependencies and no `expect`/`actual` anywhere, so adding a further target is a
 one-line build-file change.
 
@@ -153,6 +154,7 @@ gets differently:
 | `replace(input) { m -> … }` | Replacement computed per match |
 | `split(input, limit)` | Separator captures interleaved, as in JavaScript |
 | `search(input)` | Index of the first match, or -1 |
+| `matchesEntirely(input)` | Whether the whole input matches (see below) |
 | `lastIndex` | The mutable cursor used by `g`/`y` |
 | `maxSteps` | Instruction budget for one operation (see below) |
 | `RegExp.escape(text)` | Escapes text for literal use in a pattern (ES2025) |
@@ -167,12 +169,124 @@ offsets into a Kotlin `String`, exactly as in JavaScript. `"😀".length` is 2
 here as it is there, and without `u` the engine matches individual code units,
 so `.` matches half a surrogate pair just as JavaScript does.
 
+### Validating a whole value
+
+`matchesEntirely(input)` is the check for "this value is valid", and it is
+specified so that every platform can run exactly the same test: it behaves as
+the pattern `(?:source)(?![\s\S])` with the `y` flag, from index 0. In
+JavaScript:
+
+```js
+new RegExp("(?:" + source + ")(?![\\s\\S])", flags.replace(/[gy]/g, "") + "y").test(input)
+```
+
+The two usual shortcuts each get a case wrong. `^(?:…)$` is the same only
+without `m`, since under `m` the anchors also match at line breaks. And checking
+that `exec`'s match spans the input misses a match that is not the first by
+priority: `/a|ab/` finds `"a"` in `"ab"`, although `"ab"` as a whole matches.
+
 ### Thread safety
 
 A `RegExp` compiled without `g` or `y` is immutable and safe to share between
 threads; matching allocates its own small matcher per call. With `g` or `y` the
 instance carries the mutable `lastIndex` cursor and must not be shared without
 synchronisation.
+
+## Swift
+
+The Apple targets are published as an XCFramework with a `Package.swift` at the
+root of this repository, so a Swift app on iOS or macOS can use the library
+through Swift Package Manager:
+
+```swift
+.package(url: "https://github.com/mgilbir/ktecma262", exact: "<version>")
+```
+
+and depend on the `KtEcma262` product. The XCFramework carries the iOS device,
+iOS simulator (Apple silicon) and macOS (Apple silicon) slices. Releases up to
+and including 0.3.0 have no XCFramework; it is attached from the first release
+after that.
+
+```swift
+import KtEcma262
+
+let re = try RegExp.companion.compile(source: "^\\p{Lu}\\w*$", flags: "u")
+try re.test(input: "Hello")              // true
+try re.matchesEntirely(input: "Hello")   // true
+
+if let m = try re.exec(input: "Hello") {
+    m.index   // Int32, a UTF-16 offset
+    m.value   // "Hello"
+}
+```
+
+### Errors
+
+Every public function that can throw is annotated with `@Throws`, so a Kotlin
+exception arrives in Swift as a thrown `NSError` instead of terminating the
+process. The Kotlin exception itself is in the error's `userInfo`, and its
+message is the `localizedDescription`:
+
+```swift
+do {
+    _ = try RegExp.companion.compile(source: "a(b", flags: "")
+} catch {
+    let ns = error as NSError
+    if let e = ns.userInfo["KotlinException"] as? RegExpSyntaxError {
+        e.position              // 1, a UTF-16 offset into the pattern
+        ns.localizedDescription // "unterminated group"
+    }
+}
+```
+
+A match that exceeds `maxSteps` throws `RegExpStepLimitError` the same way, from
+`exec`, `test`, `matchesEntirely` and the other matching functions. The URI
+functions throw `UriError`, and the number formatting functions throw
+`KotlinIllegalArgumentException` for an out-of-range argument.
+
+### How the Kotlin API looks from Swift
+
+The API is the Kotlin one, bridged through Objective-C, which shapes it in a few
+predictable ways:
+
+- **Companion members** are reached through `companion`:
+  `RegExp.companion.compile(source:flags:)`, `compileOrNull`, `escape(text:)`.
+- **Default arguments are not bridged**, so pass them: `flags: ""`,
+  `split(input:limit:)` with `limit: -1`.
+- **`Int` is `Int32` and `Long` is `Int64`**: `MatchResult.index`,
+  `RegExpSyntaxError.position`, `RegExp.maxSteps`.
+- **Offsets are UTF-16 code units**, as everywhere in this library. A Swift
+  `String` counts characters, so convert with
+  `String.Index(utf16Offset: Int(m.index), in: input)`, and take a match's length
+  as `m.value.utf16.count`.
+- **`Flags` is a Kotlin value class**, which has no Objective-C form; it appears
+  as a raw `Int32`. Use the `String` flags of `compile(source:flags:)` and the
+  `global`, `ignoreCase`, `unicode`, … properties instead.
+- **Top-level and extension functions** live on a class named after their file:
+  `UriKt.decodeUriComponent(_:)`, `NumberFormattingKt.toEcmaFixed(_:fractionDigits:)`.
+
+`swift/SmokeTest` is a Swift test suite that exercises exactly this: compile,
+`test`, `exec` offsets, `compileOrNull`, a syntax error and a step-limit error
+caught in Swift, `matchesEntirely`, and the URI and number errors. CI runs it
+on macOS against the release XCFramework with `swift/smoke-test.sh`, which also
+checks the XCFramework has every slice `Package.swift` promises.
+
+### Alongside Aster Vega
+
+[Aster Vega](https://github.com/mgilbir/aster-kotlin)'s `AsterVega` XCFramework
+already contains ktecma262, compiled in. Linking `KtEcma262` next to it would
+put two Kotlin/Native runtimes and two copies of the engine into one app, and
+a `RegExp` from one is a different type from a `RegExp` from the other. So:
+
+- **An app without Aster Vega** uses this package.
+- **An app with Aster Vega** does not add this package. It uses the regular
+  expression API through `import AsterVega`, which re-exports ktecma262
+  (tracked in mgilbir/aster-kotlin#624). The Swift declarations come from the
+  same Kotlin ones, so code moves between the two by changing the import. The
+  ktecma262 version is then whichever one that Aster Vega release was built
+  against.
+
+Linking both frameworks into one app is not supported.
 
 ## Numbers
 
@@ -680,9 +794,12 @@ because the failures that matter are one character from valid.
 `.github/workflows/ci.yml` runs on every push and pull request:
 
 - the full build on Linux — JVM tests, JS tests, and the Java 17 bytecode check;
-- the JVM tests on macOS and Windows, which is where a platform-dependent
-  difference in the engine would show up (the JS toolchain is identical
-  everywhere, since Gradle downloads its own node);
+- the full build on macOS, the only host that compiles every target, with the
+  published-variants and Central bundle checks and the Swift smoke test against
+  the release XCFramework;
+- the JVM tests on Windows, which is where a platform-dependent difference in
+  the engine would show up (the JS toolchain is identical everywhere, since
+  Gradle downloads its own node);
 - 100,000 live fuzz cases against node, with a seed that varies per run and is
   printed so a failure reproduces exactly.
 
@@ -699,8 +816,8 @@ request's code. `ci.yml` uses plain `pull_request`, which runs the fork's code
 without them.
 
 Nothing reachable from a pull request uses a secret at all. The publishing
-credentials are in `release.yml`, which only a `v*` tag or a manual dispatch can
-start, and neither is something a fork can do. The `GITHUB_TOKEN` that the
+credentials are in `release.yml`, which only a manual dispatch can start, and
+that is not something a fork can do. The `GITHUB_TOKEN` that the
 Test262 fetches use is in `nightly.yml`, on `schedule` and `workflow_dispatch`
 only, and it is set on the single step that needs it rather than on the job, so
 no other step in that job can see it. This repository is public, so GitHub also
@@ -711,8 +828,8 @@ Beyond that, workflows from **any** external contributor need manual approval
 before they run — the repository setting is `all_external_contributors`, not the
 `first_time_contributors` default, so a returning contributor does not get an
 automatic run either. All three workflows declare `permissions: contents: read`
-at the top level, and the only job that widens it is the one that creates the
-release page.
+at the top level, and the only job that widens it is the one that pushes the
+`Package.swift` commit, creates the tag and creates the release page.
 
 `.github/workflows/nightly.yml` runs the longer checks: 1.5M fuzz cases across
 three seeds for each of the engine, the numbers, the URI functions and the
@@ -872,31 +989,46 @@ Reproduce with `./gradlew bench`.
 
 ## Releasing
 
-Tagging is the trigger: `.github/workflows/release.yml` runs on a `v*` tag and
-does everything up to the last irreversible step. It checks the tag against the
-version in `build.gradle.kts` and that the changelog has a section for it,
-builds and runs the full test suite plus 200,000 fuzz cases on Linux, then
-rebuilds every target on macOS, uploads the deployment to Maven Central, and
-creates the GitHub release page with notes from `CHANGELOG.md` and the jars
+The release workflow, `.github/workflows/release.yml`, is started by hand on
+`main` and does everything up to the last irreversible step — including
+creating the tag. It checks that the version in `build.gradle.kts` is not yet
+tagged and that the changelog has a section for it, builds and runs the full
+test suite plus 200,000 fuzz cases on Linux, then rebuilds every target on
+macOS, runs the Swift smoke test against the release XCFramework, uploads the
+deployment to Maven Central, writes the XCFramework's checksum into
+`Package.swift`, commits that to `main`, tags the commit, and creates the GitHub
+release page with notes from `CHANGELOG.md` and the XCFramework, jars and klibs
 attached.
 
-Two things about that are deliberate. Publishing happens from **macOS** because
-it is the only host that can compile every target. And the deployment is
-uploaded as `USER_MANAGED`, so the Portal validates it and then **waits**:
-a version on Central can never be replaced, so releasing it stays a decision
-someone makes rather than a side effect of pushing a tag. The tag gets you a
-validated deployment and a GitHub release; the Central "Publish" button is
-still a separate, deliberate act.
+The workflow tags rather than being triggered by a tag because of Swift: a
+SwiftPM binary target names its artifact's checksum, which cannot be known until
+the artifact is built, so a tag pushed by hand would hold a `Package.swift` for
+the previous release. The commit the workflow adds changes `Package.swift` and
+nothing else, and its push to `main` is a fast-forward or a failure — if
+something landed on `main` during the release, the release fails rather than
+tagging a tree the artifacts did not come from.
+
+Two more things are deliberate. Publishing happens from **macOS** because it is
+the only host that can compile every target. And the deployment is uploaded as
+`USER_MANAGED`, so the Portal validates it and then **waits**: a version on
+Central can never be replaced, so releasing it stays a decision someone makes
+rather than a side effect of running the workflow. The workflow gets you a
+validated deployment, a tag and a GitHub release; the Central "Publish" button
+is still a separate, deliberate act.
 
 ```bash
-# 1. bump `version` in build.gradle.kts, commit
-# 2. tag and push
-git tag -a v0.3.0 -m "ktecma262 0.3.0"
-git push origin v0.3.0
+# 1. bump `version` in build.gradle.kts and rename the changelog's
+#    "## Unreleased" to that version, commit, push to main
+# 2. run the release workflow on main
+gh workflow run release.yml --ref main
 ```
 
-Publication is skipped — with a notice, not a failure — unless these repository
-secrets are present. The same names work as environment variables locally:
+Publication to Central is skipped — with a warning, not a failure — unless
+these repository secrets are present. The tag and release page are still
+created, and their notes then say that the Gradle modules were not published.
+The workflow refuses a version that is already tagged, so getting it onto
+Central afterwards means releasing a new version. The same names work as
+environment variables locally:
 
 | Secret | What it is |
 | --- | --- |
@@ -937,7 +1069,7 @@ Two checks guard it now, and both have been shown to fail when they should:
 
 Deployments are uploaded as `USER_MANAGED`, so the Portal validates and then
 waits: releasing to Central is irreversible, so it stays a decision rather than
-a side effect of pushing a tag.
+a side effect of running the release workflow.
 
 To check the artifacts without publishing anything:
 

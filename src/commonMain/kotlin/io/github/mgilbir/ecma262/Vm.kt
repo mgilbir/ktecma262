@@ -86,6 +86,15 @@ internal class Vm(private val program: Program) {
          * which an attacker controls through the input length.
          */
         freshBudget: Boolean = true,
+        /**
+         * Whether a match must end at the end of [input].
+         *
+         * Checked where the top-level program reaches MATCH, so a match that
+         * ends early is a failed path and backtracking tries the next
+         * alternative — the same as appending `(?![\s\S])` to the pattern.
+         * Lookaround bodies also end in MATCH and are not affected.
+         */
+        requireEnd: Boolean = false,
     ): IntArray? {
         this.input = input
         this.inputLength = input.length
@@ -115,7 +124,7 @@ internal class Vm(private val program: Program) {
             undoTop = 0
             stackTop = 0
 
-            if (execute(0, pos, backward = false) >= 0) {
+            if (execute(0, pos, backward = false, mustReachEnd = requireEnd) >= 0) {
                 return state.copyOf(groupSlots)
             }
             if (sticky || pos >= inputLength || program.anchoredAtStart) return null
@@ -244,8 +253,11 @@ internal class Vm(private val program: Program) {
      * so a caller can treat a failed attempt as if it never ran. On success the
      * backtrack stack is truncated to its entry height: an assertion never gets
      * re-entered, which is exactly ECMA-262's atomic treatment of lookarounds.
+     *
+     * With [mustReachEnd], reaching MATCH anywhere short of the end of the
+     * input counts as a failed path rather than a match.
      */
-    private fun execute(startPc: Int, startPos: Int, backward: Boolean): Int {
+    private fun execute(startPc: Int, startPos: Int, backward: Boolean, mustReachEnd: Boolean = false): Int {
         val stackBase = stackTop
         val undoBase = undoTop
         var pc = startPc
@@ -260,8 +272,10 @@ internal class Vm(private val program: Program) {
 
             when (op[pc]) {
                 Op.MATCH -> {
-                    stackTop = stackBase
-                    return pos
+                    if (!mustReachEnd || pos == inputLength) {
+                        stackTop = stackBase
+                        return pos
+                    }
                 }
 
                 Op.CHAR -> {
