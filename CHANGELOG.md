@@ -50,10 +50,12 @@
   coordinates that do not resolve.
 
 - Apps that also use Aster Vega should not link this XCFramework: `AsterVega`
-  already contains ktecma262, and two Kotlin/Native frameworks mean two
-  runtimes and two copies of the engine. They use the API through
-  `import AsterVega` instead, once Aster Vega re-exports it
-  (mgilbir/aster-kotlin#624).
+  already contains ktecma262. They use the API through `import AsterVega`
+  instead, once Aster Vega re-exports it (mgilbir/aster-kotlin#624). Linking
+  both is not recommended rather than impossible: on Linux two Kotlin/Native
+  copies of the engine linked into one program and ran correctly, but doubled
+  its size, and their `RegExp` types are not interchangeable. It has not been
+  tried with Apple frameworks, or with two different Kotlin versions.
 
 ## 0.3.0
 

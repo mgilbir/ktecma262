@@ -274,19 +274,36 @@ checks the XCFramework has every slice `Package.swift` promises.
 ### Alongside Aster Vega
 
 [Aster Vega](https://github.com/mgilbir/aster-kotlin)'s `AsterVega` XCFramework
-already contains ktecma262, compiled in. Linking `KtEcma262` next to it would
-put two Kotlin/Native runtimes and two copies of the engine into one app, and
-a `RegExp` from one is a different type from a `RegExp` from the other. So:
+already contains ktecma262, compiled in. So:
 
 - **An app without Aster Vega** uses this package.
-- **An app with Aster Vega** does not add this package. It uses the regular
+- **An app with Aster Vega** should not add this package. It uses the regular
   expression API through `import AsterVega`, which re-exports ktecma262
   (tracked in mgilbir/aster-kotlin#624). The Swift declarations come from the
   same Kotlin ones, so code moves between the two by changing the import. The
   ktecma262 version is then whichever one that Aster Vega release was built
   against.
 
-Linking both frameworks into one app is not supported.
+Linking both is not recommended rather than impossible. Each Kotlin/Native
+framework carries its own runtime, garbage collector and copy of the engine,
+and an experiment linking two such copies into one program showed what that
+means:
+
+- **It links and runs.** Two static Kotlin/Native libraries, each with its own
+  copy of ktecma262, linked into one program without symbol clashes, and both
+  matched correctly through 400,000 interleaved calls. Kotlin/Native hides its
+  runtime's symbols; the few it leaves global are weak.
+- **The engine is paid for twice.** The second copy doubled the stripped
+  program, from 1.5 MB to 3.1 MB.
+- **The types do not mix.** A `RegExp` from one framework is a different type
+  from a `RegExp` from the other, so code written against Aster Vega's copy
+  cannot take one made by this package, or the reverse.
+
+That experiment ran on Linux, with both copies built by the same Kotlin version.
+It was not repeated with Apple frameworks and Apple's linker, nor with the two
+frameworks built by different Kotlin versions, which is the usual case for two
+separately released libraries. There a weak runtime symbol resolved once for
+both copies is a plausible source of trouble that nothing here has ruled out.
 
 ## Numbers
 
