@@ -74,6 +74,14 @@ tasks.withType<JavaCompile>().configureEach {
     options.release.set(17)
 }
 
+// RegExpConformanceJsonTest reads conformance/regexp-exec.json from disk, which
+// Gradle cannot see from the test classes. Without this an edit to the JSON alone
+// leaves jvmTest UP-TO-DATE, and the check that the file matches the corpus is
+// silently skipped — which is how it first "passed" with a planted bad case.
+tasks.named<Test>("jvmTest") {
+    inputs.file("conformance/regexp-exec.json").withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 // ----------------------------------------------------------------- publishing
 
 // Maven Central requires a javadoc artifact. The API documentation lives in

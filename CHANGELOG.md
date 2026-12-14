@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `conformance/regexp-exec.json` - the recorded differential corpus as
+  language-neutral JSON (#10): 43,668 pattern, flags and input cases with node's
+  exact `exec` result or SyntaxError, so another implementation can run the same
+  conformance cases and agree case for case. Exported from `DiffFixture.kt` by
+  `tools/difftest/export-json.mjs`, so it holds exactly what the engine is tested
+  against; `RegExpConformanceJsonTest` reads it back with an independent parser
+  and fails on any difference. `tools/difftest/run-json.mjs` runs it against
+  node and is the reference consumer. Cases with a lone surrogate, which some
+  string types cannot represent, are marked `"wellFormed": false`.
+
 ## 0.3.0
 
 Everything a consumer needs to tokenize and to compute with dates, and the

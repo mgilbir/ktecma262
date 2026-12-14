@@ -639,7 +639,9 @@ Correctness rests on four layers:
    platform. Regenerate with
    `node tools/difftest/gen-fixture.mjs src/commonTest/kotlin/io/github/mgilbir/ecma262/DiffFixture.kt 12`
    — the trailing `12` is the number of inputs sampled per pattern, and
-   changing it changes the whole corpus.
+   changing it changes the whole corpus. Then re-export the JSON copy
+   described in [Conformance cases for other implementations](#conformance-cases-for-other-implementations)
+   with `node tools/difftest/export-json.mjs`; a test fails until you do.
 2. **Live fuzzing** — random patterns and inputs compared against a running node
    for `exec`, all-matches, `replace` and `split`. Millions of cases have been
    run clean; it is what found the surrogate backreference bug that
@@ -674,6 +676,39 @@ So the oracle decides membership from the grammar, written out separately in
 JavaScript: inside, node's value must match exactly; outside, the only
 requirement is `NaN`. The generator produces near misses rather than noise,
 because the failures that matter are one character from valid.
+
+### Conformance cases for other implementations
+
+The recorded differential corpus is also exported as language-neutral JSON, in
+`conformance/regexp-exec.json`: every pattern, flags and input with node's exact
+answer, so another implementation — JavaScript itself, a Swift wrapper, a
+Python port — can run the cases this engine runs and agree with it case for
+case. The file's header states which node recorded it and what to do with each
+case:
+
+```json
+{"pattern":"(a)|(b)","flags":"","input":"a","match":{"index":0,"captures":["a","a",null]}}
+{"pattern":"a","flags":"","input":"b","match":null}
+{"pattern":"[-a]","flags":"v","syntaxError":true}
+```
+
+Construct the RegExp; a `syntaxError` case must fail to compile. Otherwise set
+`lastIndex` to 0 and call `exec(input)` once: `match` is null for no match, or
+the match index and the array `exec` returns, with null for a group that did not
+participate. Offsets are UTF-16 code units. About 2,700 cases contain a lone
+surrogate, which JSON carries as a `\uXXXX` escape but which some string types —
+Swift's `String`, for one — cannot hold; those are marked `"wellFormed": false`
+so a reader can skip them rather than fail them.
+
+`node tools/difftest/run-json.mjs` is the reference consumer: the same loop
+against node's own RegExp. On the node that recorded the corpus it reports no
+disagreements.
+
+The file is exported from `DiffFixture.kt` rather than recorded separately, so
+it holds exactly the cases and answers the engine is tested against.
+`RegExpConformanceJsonTest` reads it back with its own parser and fails if it
+differs from the fixture in any case, which is what keeps it from going stale
+when the fixture is regenerated.
 
 ### Continuous integration
 
