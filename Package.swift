@@ -21,8 +21,8 @@ import PackageDescription
 //
 // swift/SmokeTest/Package.swift is the other half: the same binary target, built
 // locally, which is what CI tests before a release exists.
-let version = "0.0.0"
-let checksum = "0000000000000000000000000000000000000000000000000000000000000000"
+let version = "0.4.0"
+let checksum = "d85fb60a88f8c326a48b931d422cf3e42a0e9756c700c66f949efcc95a4e1e7d"
 
 let package = Package(
   name: "KtEcma262",
