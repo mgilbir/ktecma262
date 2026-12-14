@@ -88,6 +88,7 @@ public value class Flags internal constructor(internal val bits: Int) {
          * or the mutually exclusive `u` and `v` together — the three cases
          * JavaScript rejects when constructing a `RegExp`.
          */
+        @Throws(RegExpSyntaxError::class)
         public fun parse(source: String): Flags {
             var bits = 0
             for (i in source.indices) {

@@ -141,6 +141,7 @@ public class RegExp private constructor(
      *
      * @throws RegExpStepLimitError if the match exceeds [maxSteps].
      */
+    @Throws(RegExpStepLimitError::class)
     public fun exec(input: String): MatchResult? {
         val stateful = flags.global || flags.sticky
         val start = if (stateful) lastIndex else 0
@@ -164,6 +165,7 @@ public class RegExp private constructor(
      * Whether the pattern matches, honouring and updating [lastIndex] under
      * `g`/`y` exactly as JavaScript's `test` does.
      */
+    @Throws(RegExpStepLimitError::class)
     public fun test(input: String): Boolean = exec(input) != null
 
     /**
@@ -172,6 +174,7 @@ public class RegExp private constructor(
      * An empty match advances by one position (a whole code point under `u`/`v`)
      * so the iteration always terminates.
      */
+    @Throws(RegExpStepLimitError::class)
     public fun findAll(input: String): List<MatchResult> {
         val out = mutableListOf<MatchResult>()
         val vm = Vm(program)
@@ -201,6 +204,7 @@ public class RegExp private constructor(
      * Replaces every match when `g` is set, otherwise only the first — the same
      * rule JavaScript's `String.prototype.replace` applies.
      */
+    @Throws(RegExpStepLimitError::class)
     public fun replace(input: String, transform: (MatchResult) -> String): String {
         val sb = StringBuilder()
         var last = 0
@@ -227,6 +231,7 @@ public class RegExp private constructor(
      * `$'` the text before and after the match, `$$` a literal `$`. An invalid
      * reference such as `$0` is emitted literally.
      */
+    @Throws(RegExpStepLimitError::class)
     public fun replace(input: String, replacement: String): String =
         replace(input) { m -> expandReplacement(replacement, m) }
 
@@ -297,6 +302,7 @@ public class RegExp private constructor(
      * Capture groups from the separator are interleaved into the result, and
      * [limit] caps the number of returned pieces (negative means no limit).
      */
+    @Throws(RegExpStepLimitError::class)
     public fun split(input: String, limit: Int = -1): List<String?> {
         if (limit == 0) return emptyList()
         val out = mutableListOf<String?>()
@@ -343,7 +349,36 @@ public class RegExp private constructor(
         return if (limit >= 0) out.take(limit) else out
     }
 
+    /**
+     * Whether the pattern matches the whole of [input], not just part of it.
+     *
+     * This is the check for validating a value against a pattern. It behaves
+     * exactly like the pattern written as `(?:source)(?![\s\S])` with the `y`
+     * flag, run from index 0, so the same test can be written in any engine
+     * that has lookahead — in JavaScript:
+     *
+     * ```js
+     * new RegExp("(?:" + source + ")(?![\\s\\S])", flags.replace(/[gy]/g, "") + "y").test(input)
+     * ```
+     *
+     * Two common shortcuts are not equivalent. Wrapping the pattern as
+     * `^(?:…)$` is the same only without `m`: under `m`, `^` and `$` also
+     * match at line breaks, so `"a\nb"` would pass for `/^(?:a)$/m`. And
+     * checking that [exec]'s match spans the input misses a match that is not
+     * the first by priority: `/a|ab/` against `"ab"` finds `"a"`, yet `"ab"`
+     * as a whole does match. Here the alternatives are backtracked into until
+     * one reaches the end of the input, or none can.
+     *
+     * Ignores the `g` and `y` flags and neither reads nor changes [lastIndex].
+     *
+     * @throws RegExpStepLimitError if the match exceeds [maxSteps].
+     */
+    @Throws(RegExpStepLimitError::class)
+    public fun matchesEntirely(input: String): Boolean =
+        Vm(program).exec(input, 0, sticky = true, maxStepBudget = maxSteps, requireEnd = true) != null
+
     /** The index of the first match, or -1. Does not use [lastIndex]. */
+    @Throws(RegExpStepLimitError::class)
     public fun search(input: String): Int {
         val slots = Vm(program).exec(input, 0, sticky = flags.sticky, maxStepBudget = maxSteps)
         return slots?.get(0) ?: -1
@@ -360,6 +395,7 @@ public class RegExp private constructor(
          *
          * @throws RegExpSyntaxError if the pattern or the flag string is invalid.
          */
+        @Throws(RegExpSyntaxError::class)
         public fun compile(source: String, flags: String = ""): RegExp =
             compile(source, Flags.parse(flags))
 
@@ -368,6 +404,7 @@ public class RegExp private constructor(
          *
          * @throws RegExpSyntaxError if the pattern is invalid.
          */
+        @Throws(RegExpSyntaxError::class)
         public fun compile(source: String, flags: Flags, syntax: Syntax = Syntax.ANNEX_B): RegExp {
             val pattern = Parser(source, flags, syntax).parse()
             val program = Compiler(pattern).compile()

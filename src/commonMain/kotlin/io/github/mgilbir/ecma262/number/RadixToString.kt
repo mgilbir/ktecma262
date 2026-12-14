@@ -34,6 +34,7 @@ package io.github.mgilbir.ecma262.number
  * @throws IllegalArgumentException if [radix] is outside 2..36, where
  *   JavaScript throws a RangeError.
  */
+@Throws(IllegalArgumentException::class)
 public fun Double.toEcmaString(radix: Int): String {
     require(radix in 2..36) { "toString() radix must be between 2 and 36, was $radix" }
     if (radix == 10) return toEcmaString()
