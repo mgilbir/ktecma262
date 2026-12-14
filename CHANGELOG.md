@@ -1,5 +1,62 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Swift Package Manager distribution for iOS and macOS (#10). The Apple
+  targets now also link a static `KtEcma262` framework, bundled into an
+  XCFramework with iOS device, iOS simulator and macOS slices, and a root
+  `Package.swift` names it as a binary target. A Swift app depends on the
+  `KtEcma262` product and calls the same API through the Obj-C bridge;
+  README.md#swift covers what that looks like and where it differs.
+
+- `@Throws` on every public function that can throw: `RegExp.compile`,
+  `Flags.parse`, the matching functions (`exec`, `test`, `findAll`, `replace`,
+  `split`, `search`, `matchesEntirely`), the four URI functions and the number
+  formatting functions that reject an argument. Without it, a Kotlin exception
+  that reaches Swift terminates the process; with it, a syntax error or a
+  step-limit error is a Swift `throw`, with the Kotlin exception - and so the
+  syntax error's `position` - in the `NSError`'s `userInfo`. On the JVM the
+  annotation only adds a `throws` clause for unchecked exceptions, which changes
+  nothing for callers.
+
+- `RegExp.matchesEntirely(input)` - whether the whole input matches, for
+  validating a value. It behaves exactly as `(?:source)(?![\s\S])` with `y`
+  from index 0, which any engine with lookahead can run, so a value is accepted
+  or rejected the same way in JavaScript, on the JVM and in Swift. The two
+  usual shortcuts each get a case wrong: `^(?:…)$` stops meaning "the whole
+  input" under `m`, and checking that `exec`'s match spans the input misses
+  `/a|ab/` matching all of `"ab"`, since exec finds `"a"`. The engine does it
+  without a second compiled program: a match short of the end is a failed path,
+  so the alternatives are backtracked into. Checked against node on a table of
+  cases, and against the wrapped pattern across all 43,668 recorded cases.
+
+- A Swift smoke test, `swift/SmokeTest`, run by `swift/smoke-test.sh` on macOS
+  in CI and before every release, against the release XCFramework: compile,
+  `test`, `exec` offsets, `compileOrNull`, a syntax error and a step-limit error
+  caught in Swift, `matchesEntirely`, and the URI and number errors. It also
+  checks the XCFramework has every slice `Package.swift` promises, so a release
+  without Apple slices - as 0.1.2 was - fails before it is made.
+
+### Changed
+
+- The release workflow is now started by hand on `main` and creates the tag
+  itself, instead of being triggered by one. A SwiftPM binary target needs its
+  artifact's checksum, which only exists once the artifact is built, so the
+  workflow builds, writes the checksum into `Package.swift`, commits that, and
+  tags that commit: one tag for Gradle and Swift alike. The release page now
+  says so when the Gradle modules were not published, rather than naming Maven
+  coordinates that do not resolve.
+
+- Apps that also use Aster Vega should not link this XCFramework: `AsterVega`
+  already contains ktecma262. They use the API through `import AsterVega`
+  instead, once Aster Vega re-exports it (mgilbir/aster-kotlin#624). Linking
+  both is not recommended rather than impossible: on Linux two Kotlin/Native
+  copies of the engine linked into one program and ran correctly, but doubled
+  its size, and their `RegExp` types are not interchangeable. It has not been
+  tried with Apple frameworks, or with two different Kotlin versions.
+
 ## 0.3.0
 
 Everything a consumer needs to tokenize and to compute with dates, and the

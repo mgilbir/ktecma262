@@ -21,7 +21,7 @@ jobs:
     # macOS is not a duplicate of it: the Apple targets can only be compiled
     # there, so without this job they would first be built on the day of a
     # release. It also carries the variant check, since macOS is the one host
-    # that can build the complete set.
+    # that can build the complete set, and the Swift smoke test.
     #
     # Windows runs the JVM tests, which is what would catch a platform-dependent
     # difference in the engine itself.
@@ -34,7 +34,7 @@ jobs:
           - name: Build and test (Linux, JVM + JS + linuxX64)
             os: ubuntu-latest
             task: build
-          - name: Build and test (macOS, all targets)
+          - name: Build and test (macOS, all targets + Swift)
             os: macos-latest
             task: build
           - name: JVM tests (Windows)
@@ -72,6 +72,15 @@ jobs:
         # the signature check is skipped and the release job still covers it.
         if: matrix.os == 'macos-latest'
         run: ./gradlew centralBundle verifyCentralBundle
+
+      - name: Swift smoke test against the release XCFramework
+        # macOS only, like the Apple targets themselves. Builds the XCFramework
+        # Package.swift ships, checks its slices, and calls the library from
+        # Swift: compile, test, exec, a syntax error and a step-limit error.
+        # Without it the first Swift caller would be the first test, and a
+        # missing @Throws there is a crash, not a failed assertion.
+        if: matrix.os == 'macos-latest'
+        run: ./swift/smoke-test.sh
 
       - name: Upload test reports
         if: failure()

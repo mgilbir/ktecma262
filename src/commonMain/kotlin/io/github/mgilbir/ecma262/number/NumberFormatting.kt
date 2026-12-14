@@ -25,6 +25,7 @@ import kotlin.math.log10
  * @throws IllegalArgumentException if [fractionDigits] is outside 0..100, where
  *   JavaScript throws a RangeError.
  */
+@Throws(IllegalArgumentException::class)
 public fun Double.toEcmaFixed(fractionDigits: Int): String {
     require(fractionDigits in 0..100) {
         "toFixed() digits argument must be between 0 and 100, was $fractionDigits"
@@ -72,6 +73,7 @@ public fun Double.toEcmaFixed(fractionDigits: Int): String {
  *
  * @throws IllegalArgumentException if [fractionDigits] is outside 0..100.
  */
+@Throws(IllegalArgumentException::class)
 public fun Double.toEcmaExponential(fractionDigits: Int?): String {
     if (fractionDigits != null) {
         require(fractionDigits in 0..100) {
@@ -114,6 +116,7 @@ public fun Double.toEcmaExponential(fractionDigits: Int?): String {
  *
  * @throws IllegalArgumentException if [precision] is outside 1..100.
  */
+@Throws(IllegalArgumentException::class)
 public fun Double.toEcmaPrecision(precision: Int?): String {
     if (precision == null) return toEcmaString()
     if (isNaN()) return "NaN"

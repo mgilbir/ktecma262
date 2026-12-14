@@ -1,28 +1,88 @@
 name: Release
 
-# Publishes the artifacts for a version tag. The tag is the trigger, so the
-# released bits are always exactly what was tagged.
+# Publishes the version in build.gradle.kts, and **creates the tag itself** at
+# the end. Run it from the Actions tab (or `gh workflow run release.yml`) on
+# main.
 #
-# Three jobs rather than one, because the work has three different homes:
+# The tag used to be the trigger, and that ordering cannot work for Swift. A
+# SwiftPM `binaryTarget` needs the XCFramework's SHA-256 in Package.swift, the
+# checksum cannot be known until the XCFramework exists, and the XCFramework
+# would be built from the tag — so the manifest inside tag vX.Y.Z would name
+# the previous release's binary, or nothing. So the order is inverted: build,
+# publish, write the checksum into Package.swift, commit that, and only then
+# tag the commit just written. One tag, correct for Gradle and for Swift.
 #
-#   verify   Linux. The full test suite and the differential fuzz — long, and
-#            there is no reason to pay macOS rates for it.
-#   publish  macOS. The only host that can compile every target: Apple targets
-#            need Xcode, and Kotlin/Native cross-compiles the Linux target from
-#            macOS, so one host produces the complete set of variants. Building
-#            on Linux is what shipped 0.1.2 with no native variants at all.
-#   release  Linux. Creates the GitHub release page from the changelog.
+# Four jobs, because the work has four homes:
+#
+#   preconditions  Linux, seconds. Run on main, the version is not yet tagged,
+#                  the changelog has its section. Fails before anything else
+#                  is paid for.
+#   verify         Linux. The full test suite and the differential fuzz —
+#                  long, and there is no reason to pay macOS rates for it.
+#   publish        macOS. The only host that can compile every target: Apple
+#                  targets need Xcode, and Kotlin/Native cross-compiles the
+#                  Linux target from macOS, so one host produces the complete
+#                  set of variants. Building on Linux is what shipped 0.1.2
+#                  with no native variants at all. Also builds the XCFramework
+#                  and runs the Swift smoke test against it.
+#   release        Linux. Writes Package.swift, tags, and creates the GitHub
+#                  release page from the changelog.
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  preconditions:
+    name: Preconditions
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check this is main
+        # The release job pushes the Package.swift commit to main as a
+        # fast-forward of the dispatched commit. Dispatched from a branch that
+        # descends from main, that push would land the branch's unreviewed
+        # commits on main along with it.
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Release from main, not $GITHUB_REF."
+            exit 1
+          fi
+
+      - name: Check this version has not been released
+        # The version in the build file is what names a release, so the guard
+        # is that its tag does not exist yet. Re-running for a tagged version
+        # would publish nothing to Central — a version there is immutable — and
+        # would try to tag a second commit with the same name.
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' build.gradle.kts)
+          if [ -z "$version" ]; then
+            echo '::error::No version = "x.y.z" line in build.gradle.kts.'
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null 2>&1; then
+            echo "::error::v$version is already tagged. Bump the version in build.gradle.kts."
+            exit 1
+          fi
+          echo "Releasing $version; v$version does not exist yet."
+
+      - name: Check the changelog has a section for this version
+        # Fails here rather than after publishing, when the release notes are
+        # the only thing left and the artifacts are already immutable.
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' build.gradle.kts)
+          ./.github/scripts/changelog-section.sh "$version" > /dev/null
+          echo "CHANGELOG.md has a section for $version."
+
   verify:
     name: Verify (Linux)
+    needs: preconditions
     runs-on: ubuntu-latest
 
     steps:
@@ -42,32 +102,6 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Check the tag matches the project version
-        # Guards against tagging v0.2.0 while the build still says 0.1.0, which
-        # would publish artifacts that disagree with their own tag.
-        run: |
-          set -euo pipefail
-          tag="${GITHUB_REF_NAME#v}"
-          if [ "$GITHUB_EVENT_NAME" != "push" ]; then
-            echo "Manual run; skipping tag/version comparison."
-            exit 0
-          fi
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' build.gradle.kts)
-          if [ "$tag" != "$version" ]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} does not match project version ${version}."
-            exit 1
-          fi
-          echo "Tag ${GITHUB_REF_NAME} matches project version ${version}."
-
-      - name: Check the changelog has a section for this version
-        # Fails here rather than after publishing, when the release notes are
-        # the only thing left and the artifacts are already immutable.
-        run: |
-          set -euo pipefail
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' build.gradle.kts)
-          ./.github/scripts/changelog-section.sh "$version" > /dev/null
-          echo "CHANGELOG.md has a section for $version."
-
       - name: Build and test
         # A release is never published from a red build.
         run: ./gradlew build --stacktrace
@@ -80,8 +114,13 @@ jobs:
 
   publish:
     name: Build and publish (macOS)
-    needs: verify
+    needs: [preconditions, verify]
     runs-on: macos-latest
+    outputs:
+      # Whether the Gradle modules actually reached Maven Central. The publish
+      # step skips, deliberately, when credentials are not configured; the
+      # release page must not then name coordinates that do not exist.
+      published: ${{ steps.central.outputs.published }}
 
     steps:
       - uses: actions/checkout@v7
@@ -103,7 +142,13 @@ jobs:
         # target silently drops its variant, and the artifact publishes anyway.
         run: ./gradlew verifyPublishedVariants
 
+      - name: Swift smoke test against the release XCFramework
+        # Before anything is uploaded: the XCFramework this builds is the one
+        # attached to the release, and Package.swift will name its checksum.
+        run: ./swift/smoke-test.sh
+
       - name: Publish to Maven Central
+        id: central
         env:
           CENTRAL_TOKEN_USERNAME: ${{ secrets.CENTRAL_TOKEN_USERNAME }}
           CENTRAL_TOKEN_PASSWORD: ${{ secrets.CENTRAL_TOKEN_PASSWORD }}
@@ -111,9 +156,13 @@ jobs:
           MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
         run: |
           set -euo pipefail
+          echo "published=false" >> "$GITHUB_OUTPUT"
           if [ -z "${CENTRAL_TOKEN_USERNAME:-}" ] || [ -z "${MAVEN_GPG_PRIVATE_KEY:-}" ]; then
-            echo "::notice::Maven Central credentials or signing key not configured;"
-            echo "::notice::skipping publish. See the Releasing section of README.md."
+            echo "::warning::Maven Central credentials or signing key not configured, so the"
+            echo "::warning::Gradle modules will NOT be published. The tag and release page will"
+            echo "::warning::still be created, with the XCFramework and jars attached. A tag"
+            echo "::warning::cannot be moved, so this version cannot later be published to"
+            echo "::warning::Central under the same number. See the Releasing section of README.md."
             exit 0
           fi
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' build.gradle.kts)
@@ -162,12 +211,31 @@ jobs:
           .github/scripts/check-deployment.py status.json build/central-bundle/io/github/mgilbir
           rm -f status.json
 
+          # Only now, past every check.
+          echo "published=true" >> "$GITHUB_OUTPUT"
           echo "Release it at https://central.sonatype.com/publishing/deployments"
 
       - name: Collect artifacts
         run: |
           set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' build.gradle.kts)
           mkdir -p artifacts
+
+          # Zipped at the XCFramework directory itself, because that is what a
+          # binaryTarget expects to unpack: a zip of its parent resolves to a
+          # path SwiftPM cannot find. -y keeps symlinks as symlinks; the macOS
+          # slice of a framework is built from them.
+          xc=build/XCFrameworks/release/KtEcma262.xcframework
+          test -d "$xc" || { echo "::error::no XCFramework at $xc"; exit 1; }
+          zip_name="KtEcma262-$version.xcframework.zip"
+          ( cd "$(dirname "$xc")" && rm -f "$zip_name" && zip -qry "$zip_name" KtEcma262.xcframework )
+          mv "$(dirname "$xc")/$zip_name" artifacts/
+
+          # The checksum SwiftPM verifies, computed by SwiftPM itself. Written
+          # beside the zip so the release page carries both.
+          swift package compute-checksum "artifacts/$zip_name" > "artifacts/$zip_name.sha256"
+          echo "checksum: $(cat "artifacts/$zip_name.sha256")"
+
           # klibs as well as jars: the native targets do not produce jars, and
           # attaching only jars would make the release page look JVM-only.
           find build/libs \( -name '*.jar' -o -name '*.klib' \) -exec cp {} artifacts/ \;
@@ -181,18 +249,20 @@ jobs:
           retention-days: 90
 
   release:
-    name: GitHub release
+    name: Tag and release (Linux)
     needs: publish
-    # Only a tag names a version to release. A manual run publishes to Central
-    # but has no tag to hang a release page on.
-    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
-      # The only job that writes to the repository.
+      # The only job that writes to the repository: the Package.swift commit,
+      # the tag and the release page.
       contents: write
 
     steps:
+      # The dispatched commit, not whatever main points at by now. The
+      # artifacts were built from this tree, so this is the tree to tag.
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
 
       - name: Download artifacts
         uses: actions/download-artifact@v6
@@ -200,28 +270,95 @@ jobs:
           name: ktecma262-artifacts
           path: artifacts
 
+      - name: Point Package.swift at the XCFramework just built
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' build.gradle.kts)
+          checksum=$(cat "artifacts/KtEcma262-$version.xcframework.zip.sha256")
+          if ! [[ "$checksum" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::not a SHA-256: '$checksum'"
+            exit 1
+          fi
+          python3 - "$version" "$checksum" <<'PY'
+          import re, sys
+          version, checksum = sys.argv[1], sys.argv[2]
+          text = open("Package.swift", encoding="utf-8").read()
+          text, n1 = re.subn(r'^let version = "[^"]*"$', f'let version = "{version}"', text, flags=re.M)
+          text, n2 = re.subn(r'^let checksum = "[^"]*"$', f'let checksum = "{checksum}"', text, flags=re.M)
+          if (n1, n2) != (1, 1):
+              raise SystemExit(f"expected one version and one checksum line in Package.swift, found {n1} and {n2}")
+          open("Package.swift", "w", encoding="utf-8").write(text)
+          PY
+          grep -qx "let version = \"$version\"" Package.swift
+          grep -qx "let checksum = \"$checksum\"" Package.swift
+
+          if ! git diff --quiet Package.swift; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add Package.swift
+            git commit -m "Point Package.swift at the $version XCFramework" -m \
+              "Written by the release workflow once the asset exists, since a checksum cannot be known before then. The v$version tag is this commit, so a Swift consumer and a Gradle consumer pin the same one."
+          fi
+
+          # Nothing but the manifest may differ from what was built, or the tag
+          # would name a tree the artifacts did not come from.
+          changed=$(git diff --name-only "${{ github.sha }}" HEAD)
+          if [ -n "$changed" ] && [ "$changed" != "Package.swift" ]; then
+            echo "::error::the release commit changes more than Package.swift: $changed"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_ENV"
+
+      - name: Push the manifest and tag it
+        # The push to main is a fast-forward or nothing: if a commit landed on
+        # main while the release was building, the artifacts no longer match
+        # main, and a failed release is the honest outcome. Nothing is public
+        # yet at this point — the Central deployment is USER_MANAGED and still
+        # unreleased.
+        run: |
+          set -euo pipefail
+          git push origin "HEAD:main"
+          git tag -a "v$version" -m "ktecma262 $version"
+          git push origin "refs/tags/v$version"
+          echo "Tagged v$version at $(git rev-parse HEAD)."
+
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
+          PUBLISHED: ${{ needs.publish.outputs.published }}
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
 
           # Notes come from the changelog, so the release page and the file in
           # the repository cannot drift apart.
           ./.github/scripts/changelog-section.sh "$version" > notes.md
-          echo "" >> notes.md
-          echo "Available from Maven Central as \`io.github.mgilbir:ktecma262:$version\`." >> notes.md
+          {
+            echo ""
+            echo "## Using it"
+            echo ""
+            if [ "$PUBLISHED" = "true" ]; then
+              echo "Gradle — from Maven Central:"
+              echo ""
+              echo '```kotlin'
+              echo "implementation(\"io.github.mgilbir:ktecma262:$version\")"
+              echo '```'
+            else
+              echo "> **The Gradle modules were not published for this version.** The Maven"
+              echo "> Central credentials were not configured, so \`io.github.mgilbir:ktecma262:$version\`"
+              echo "> does not resolve. The jars, klibs and XCFramework below were built from this tag."
+            fi
+            echo ""
+            echo "Swift Package Manager — the XCFramework is attached below, and \`Package.swift\` at"
+            echo "tag \`v$version\` names it with its checksum:"
+            echo ""
+            echo '```swift'
+            echo ".package(url: \"https://github.com/${GITHUB_REPOSITORY}\", exact: \"$version\")"
+            echo '```'
+          } >> notes.md
 
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "Release $GITHUB_REF_NAME already exists; updating notes and assets."
-            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md --latest
-            gh release upload "$GITHUB_REF_NAME" artifacts/* --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" \
-              --title "ktecma262 $version" \
-              --notes-file notes.md \
-              --latest \
-              artifacts/*
-          fi
-          echo "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}"
+          gh release create "v$version" \
+            --title "ktecma262 $version" \
+            --notes-file notes.md \
+            --latest \
+            artifacts/*
+          echo "https://github.com/${GITHUB_REPOSITORY}/releases/tag/v$version"
